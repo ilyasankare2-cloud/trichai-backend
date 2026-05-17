@@ -11,6 +11,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import Response
 from inference import InferenceEngine, ensure_model_local
 from visual_traits import analyze as analyze_traits
+from image_utils import strip_exif
 
 app = FastAPI(title="TrichAI API", version="1.6.0")
 
@@ -127,6 +128,7 @@ def validate_image_magic(data: bytes):
     if data[:4] == b"RIFF" and data[8:12] == b"WEBP":     # WebP
         return
     raise HTTPException(400, "El archivo no es una imagen válida.")
+
 
 
 # ── STATS API KEY ─────────────────────────────────────────────────────────────
@@ -319,6 +321,7 @@ async def contribute(
     if len(contents) > MAX_BYTES:
         raise HTTPException(400, "Imagen demasiado grande. Máximo 10MB.")
     validate_image_magic(contents)
+    contents = strip_exif(contents, file.content_type)
     ext = (file.filename or "photo.jpg").rsplit(".", 1)[-1].lower()
     if ext not in ("jpg", "jpeg", "png", "webp"):
         ext = "jpg"
@@ -343,25 +346,51 @@ async def feedback(
     The image is stored in R2 under feedback/{true_label}/{uuid}.{ext} with
     metadata identifying the original prediction and confidence."""
     check_rate(request)
-    if predicted not in VALID_LABELS:
-        raise HTTPException(400, f"predicted inválido. Usa: {', '.join(VALID_LABELS)}")
+
+    # Validate predicted label
+    if not predicted or predicted not in VALID_LABELS:
+        raise HTTPException(400, f"predicted inválido o faltante. Usa: {', '.join(VALID_LABELS)}")
+
+    # Validate confidence range
+    if not isinstance(confidence, (int, float)) or confidence < 0 or confidence > 1:
+        raise HTTPException(400, "confidence debe estar entre 0 y 1")
+
+    # Determine true label and validate
     if is_correct:
         true_label = predicted
     else:
-        if real_label not in VALID_LABELS:
-            raise HTTPException(400, f"real_label inválido. Usa: {', '.join(VALID_LABELS)}")
+        # When is_correct=False, real_label is REQUIRED
+        if not real_label or real_label not in VALID_LABELS:
+            raise HTTPException(
+                400,
+                f"real_label requerido cuando is_correct=False. Usa: {', '.join(VALID_LABELS)}"
+            )
         true_label = real_label
+
+    # Validate file content type
     if file.content_type not in ["image/jpeg", "image/png", "image/webp"]:
         raise HTTPException(400, "Formato no soportado. Usa JPG o PNG.")
+
+    # Read and validate file
     contents = await file.read()
     if len(contents) > MAX_BYTES:
         raise HTTPException(400, "Imagen demasiado grande. Máximo 10MB.")
+
+    # Validate image magic bytes
     validate_image_magic(contents)
+
+    # Strip EXIF/GPS before storing (SEC-15)
+    contents = strip_exif(contents, file.content_type)
+
+    # Extract and validate extension
     ext = (file.filename or "photo.jpg").rsplit(".", 1)[-1].lower()
     if ext not in ("jpg", "jpeg", "png", "webp"):
         ext = "jpg"
+
+    # Save feedback and record stats
     saved = save_feedback(contents, true_label, predicted, confidence, is_correct, ext)
     record_feedback(is_correct, predicted, true_label)
+
     return {"success": True, "saved": saved}
 
 

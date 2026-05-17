@@ -47,7 +47,7 @@ def client():
             "warmth":            15.0,
             "uniformity":        "Media",
             "green_tint":        False,
-        }):
+        }), patch.object(main, "strip_exif", side_effect=lambda data, _ct: data):
             yield TestClient(main.app)
 
 
@@ -186,6 +186,38 @@ def test_stats_fails_closed_when_no_key_set(client, monkeypatch):
     r = client.get("/stats")
     # SEC-02: if no key configured, endpoint is disabled (503), not open.
     assert r.status_code == 503
+
+
+# ── EXIF STRIPPING (SEC-15) ──────────────────────────────────────────────────
+
+def test_strip_exif_removes_metadata():
+    """strip_exif must return a decodable image with no EXIF tags."""
+    import io
+    from PIL import Image
+
+    # Build a minimal JPEG with a Make tag (tag 271) embedded via Pillow
+    img = Image.new("RGB", (8, 8), color=(100, 150, 200))
+    exif = img.getexif()
+    exif[271] = "TestCamera"   # 271 = Make
+    exif[272] = "ModelXYZ"     # 272 = Model
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", exif=exif.tobytes())
+    original = buf.getvalue()
+
+    # Confirm the tag is present before stripping
+    before = Image.open(io.BytesIO(original)).getexif()
+    assert 271 in before, "Test setup broken: EXIF tag not embedded"
+
+    from image_utils import strip_exif
+    cleaned = strip_exif(original, "image/jpeg")
+
+    # Must still be a valid image
+    result_img = Image.open(io.BytesIO(cleaned))
+    assert result_img.size == (8, 8)
+
+    # EXIF tags must be gone
+    after = result_img.getexif()
+    assert 271 not in after, "EXIF Make tag still present after strip_exif"
 
 
 # ── VISUAL TRAITS ────────────────────────────────────────────────────────────
