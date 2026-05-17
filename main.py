@@ -87,8 +87,10 @@ RATE_WINDOW = 60.0
 _rate_store: dict = defaultdict(list)
 
 def _get_ip(request: Request) -> str:
+    # Use the rightmost IP in X-Forwarded-For: Railway's proxy appends the real
+    # client IP last, so the leftmost entries can be spoofed by the client.
     fwd = request.headers.get("x-forwarded-for")
-    return fwd.split(",")[0].strip() if fwd else (
+    return fwd.split(",")[-1].strip() if fwd else (
         request.client.host if request.client else "unknown"
     )
 
