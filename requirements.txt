@@ -2,7 +2,7 @@ fastapi==0.136.0
 uvicorn==0.44.0
 python-multipart==0.0.26
 pillow==12.2.0
-numpy==2.4.4
+numpy==2.4.6
 onnxruntime==1.24.4
 boto3==1.35.0
 redis==5.0.8
